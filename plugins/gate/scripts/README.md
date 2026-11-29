@@ -4,7 +4,8 @@ The hook entry points in `../hooks/scripts/` call these. None of them is wired t
 
 | File | What it does |
 | --- | --- |
-| `guard_bash.py` | Refuses force pushes, pushes to main and any command that names a secrets file. |
+| `guard_bash.py` | Refuses force pushes, pushes to main and any command that names a secrets file. Asks before a command that writes lint or gate config. |
+| `lint_config.py` | Tells whether a path is lint, type-check or gate config, for the edit and Bash guards. |
 | `message_check.py` | Checks commit messages, PR titles and PR bodies in repos of the trusted orgs. |
 | `prose.py` | The PR readability rules: no dashes or stock phrases, short sentences and paragraphs, a line cap. |
 | `pr_gate.py` | At `gh pr create`, runs the tests check and then the AI review. |

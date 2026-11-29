@@ -3,6 +3,7 @@
 
 Each check used to start its own Python process on every Bash call. Order and output:
 - the guard denies: print its JSON reply and stop.
+- the guard asks: run the rest, and print the ask only when the call is allowed.
 - the message check finds problems: print them on stderr, exit 2 and skip the PR gate.
 - else the PR gate runs (tests check and AI review on `gh pr create`) and its exit code is ours.
 - when the call is allowed, take the snapshot `mark-bash.sh post` compares against. A denied
@@ -25,7 +26,7 @@ import snapshot
 
 
 def guard(payload: dict) -> dict | None:
-    """Return the guard's deny reply, or None. A crash in the guard lets the call through."""
+    """Return the guard's deny or ask reply, or None. A crash in the guard lets the call through."""
     try:
         return guard_bash.decide(payload)
     except Exception:  # noqa: BLE001 - a broken guard must not block every command.
@@ -53,7 +54,7 @@ def dispatch(payload: object) -> int:
     if not isinstance(payload, dict):
         return 0
     reply = guard(payload)
-    if reply:
+    if reply and reply["hookSpecificOutput"]["permissionDecision"] == "deny":
         print(json.dumps(reply))
         return 0
     if payload.get("tool_name") in ("Read", "Grep"):
@@ -63,6 +64,8 @@ def dispatch(payload: object) -> int:
     rc = pr_checks(payload)
     if rc == 0:
         snap(payload)
+        if reply:
+            print(json.dumps(reply))
     return rc
 
 
