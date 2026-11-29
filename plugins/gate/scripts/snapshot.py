@@ -1,8 +1,9 @@
 """Take the pre-call snapshot that `mark-bash.sh post` compares against after a Bash call.
 
-The snapshot file is `$TMPDIR/claude-gate-<session>.<tool use>.snap`: the repo root on the
-first line, then one sorted "mtime:size path" line per dirty or untracked file. It also fills
-the per-repo hash cache (`claude-gate-hashes-<cksum of root>.txt`, lines "mtime:size hash path")
+There is one snapshot file per repo the command could touch: `$TMPDIR/claude-gate-<session>.<tool use>.snap`
+for the first (cwd's repo when it is in one), and `.<tool use>.<n>.snap` for each other repo it reaches
+through `cd` or `git -C`. Each has the repo root on the first line, then one sorted
+"mtime:size path" line per dirty or untracked file. It also fills the per-repo hash cache (`claude-gate-hashes-<cksum of root>.txt`, lines "mtime:size hash path")
 for files it has no entry for, so post can tell a touch from a content change.
 Both files must stay byte-identical to what mark-bash.sh writes and reads.
 """
@@ -15,11 +16,14 @@ import tempfile
 import time
 from pathlib import Path
 
+from guard_bash import git_cwd
 from offswitch import is_off
+from shellparse import commands, loose_commands
 
 MAX_HASH = 4 * 1024 * 1024
 SNAP_MAX_AGE = 120 * 60
 CACHE_MAX_AGE = 1440 * 60
+MAX_REPOS = 8
 
 
 def _crc_table() -> list[int]:
@@ -150,22 +154,56 @@ def clean_stale(tmp: Path) -> None:
                 continue
 
 
+def repo_root(path: str) -> Path | None:
+    """Return the top of the git repo holding path, or None when it is not in one."""
+    if not path or not os.path.isdir(path):
+        return None
+    top = git(path, "rev-parse", "--show-toplevel")
+    return Path(os.fsdecode(top.rstrip(b"\n"))) if top else None
+
+
+def touched_repos(command: str, cwd: str) -> list[Path]:
+    """Return the repos a command could change: cwd's first, then those it reaches by `cd` or `git -C`.
+
+    Capped at MAX_REPOS so a long script can't slow every call down.
+    """
+    try:
+        parts = commands(command, cwd)
+    except ValueError:
+        parts = loose_commands(command, cwd)
+    dirs = [cwd]
+    for cmd in parts:
+        dirs.append(cmd.cwd)
+        if cmd.words and os.path.basename(cmd.words[0]) == "git":
+            dirs.append(git_cwd(cmd.words, cmd.cwd)[0])
+    roots: list[Path] = []
+    for d in dict.fromkeys(dirs):
+        root = repo_root(d)
+        if root and root not in roots:
+            roots.append(root)
+            if len(roots) == MAX_REPOS:
+                break
+    return roots
+
+
 def take(payload: dict) -> None:
-    """Write the snapshot for one Bash call, so `mark-bash.sh post` can mark a changed repo."""
+    """Write a snapshot per repo for one Bash call, so `mark-bash.sh post` can mark each changed repo."""
     if is_off("GATE"):
         return
     cwd = payload.get("cwd") or ""
     if not cwd or not os.path.isdir(cwd):
         return
-    top = git(cwd, "rev-parse", "--show-toplevel")
-    if not top:
+    command = (payload.get("tool_input") or {}).get("command") or ""
+    roots = touched_repos(command, cwd)
+    if not roots:
         return
-    root = Path(os.fsdecode(top.rstrip(b"\n")))
     tmp = tmp_dir()
     clean_stale(tmp)
     sid = payload.get("session_id") or "nosession"
     tid = payload.get("tool_use_id") or "notool"
-    cur = state(root)
-    (tmp / f"claude-gate-{sid}.{tid}.snap").write_bytes(b"".join(ln + b"\n" for ln in [os.fsencode(root), *cur]))
-    if cur:
-        update_cache(root, cur)
+    for n, root in enumerate(roots):
+        cur = state(root)
+        name = f"claude-gate-{sid}.{tid}.snap" if n == 0 else f"claude-gate-{sid}.{tid}.{n}.snap"
+        (tmp / name).write_bytes(b"".join(ln + b"\n" for ln in [os.fsencode(root), *cur]))
+        if cur:
+            update_cache(root, cur)
