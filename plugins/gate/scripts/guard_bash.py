@@ -3,7 +3,8 @@
 
 A force push with --force-with-lease is allowed. A command that names a secrets file is denied
 whatever the program, except a few that only look at the file (ls, test, stat...) or write it
-(the target of cp or `>`). Set CLAUDE_GUARD_OFF=1, or guard_off in /config, to skip.
+(the target of cp or `>`). A command that writes lint, type-check or gate config asks the user
+first. Set CLAUDE_GUARD_OFF=1, or guard_off in /config, to skip.
 """
 
 from __future__ import annotations
@@ -21,12 +22,14 @@ from pathlib import Path
 import rejections
 from offswitch import is_off
 from ghpr import GIT_FLAGS_WITH_ARG
+from lint_config import is_config
 from shellparse import Command, commands, loose_commands
 
 MAIN = {"main", "master"}
 PUSH_VALUE_FLAGS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
 SAFE_PROGRAMS = {"ls", "test", "[", "[[", "touch", "stat", "echo", "printf"}
 COPY_PROGRAMS = {"cp", "mv", "ln", "install"}
+IN_PLACE = re.compile(r"^(-[a-zA-Z]*i|--in-place)")
 INTERPRETERS = re.compile(r"^(python[0-9.]*|node|nodejs|deno|bun|ruby|perl|php)$")
 SAFE_ENV = {
     ".env.example",
@@ -57,6 +60,8 @@ CODE_SPLIT = re.compile(r"[^\w.~/*?\[\]$-]+")
 MAX_GLOB_MATCHES = 2000
 FORCE = "Don't force push. Use --force-with-lease if you rebased your own branch, or push a new commit."
 TO_MAIN = "Don't push to main or master. Push a branch and open a draft PR."
+CONFIG = "This changes lint or gate config. Allow it only if the user asked for it."
+MAX_CONFIG_BYTES = 1_000_000
 SECRET = "Don't read secrets files into the conversation. Ask the user, or read the .env.example."
 
 
@@ -133,6 +138,34 @@ def grep_names_secret(tool_input: dict, cwd: str) -> bool:
     return bool(path and path_names_secret(path, cwd)) or bool(pattern and path_names_secret(pattern, cwd))
 
 
+def write_targets(cmd: Command) -> list[str]:
+    """Return the paths a command writes: `>` targets, `sed -i` and `tee` files, and the cp or mv destination."""
+    out = [t for op, t in cmd.redirects if "<" not in op and not t.isdigit() and t != "-"]
+    if not cmd.words:
+        return out
+    prog, args = os.path.basename(cmd.words[0]), cmd.words[1:]
+    files = [a for a in args if not a.startswith("-")]
+    if prog == "tee" or (prog in ("sed", "perl") and any(IN_PLACE.match(a) for a in args)):
+        out += files
+    elif prog in COPY_PROGRAMS and files:
+        out.append(files[-1])
+    return out
+
+
+def writes_config(cmd: Command) -> bool:
+    """Report whether a command writes a lint, type-check or gate config file."""
+    for target in write_targets(cmd):
+        path = Path(cmd.cwd) / os.path.expanduser(target)
+        try:
+            current = path.read_text(encoding="utf-8", errors="replace")[:MAX_CONFIG_BYTES] if path.is_file() else ""
+        except OSError:
+            current = ""
+        # Bash shows no new text, so the file's current text decides the keyed configs.
+        if is_config(path, [(current, " ".join(cmd.words))]):
+            return True
+    return False
+
+
 def branch(cwd: str | None) -> str:
     """Return the current branch in cwd, or "" when it can't be found."""
     if not cwd or "$" in cwd or not Path(cwd).is_dir():
@@ -203,44 +236,48 @@ def check_git(words: list[str], cwd: str) -> tuple[str, str] | None:
     return None
 
 
-def check_command(command: str, cwd: str) -> tuple[str, str] | None:
-    """Return (rule, reason) to block a shell command, or None.
+def check_command(command: str, cwd: str) -> tuple[str, str, str] | None:
+    """Return (decision, rule, reason) for a shell command, or None to let it through.
 
-    A command shlex cannot split is checked word by word instead of waved through.
+    A deny beats an ask. A command shlex cannot split is checked word by word instead of waved through.
     """
     try:
         parts = commands(command, cwd)
     except ValueError:
         parts = loose_commands(command, cwd)
+    ask = None
     for cmd in parts:
         if cmd.words and os.path.basename(cmd.words[0]) == "git" and (found := check_git(cmd.words, cmd.cwd)):
-            return found
+            return ("deny", *found)
         if reads_secret(cmd):
-            return ("read-secret", SECRET)
-    return None
+            return ("deny", "read-secret", SECRET)
+        if ask is None and writes_config(cmd):
+            ask = ("ask", "lint-config", CONFIG)
+    return ask
 
 
 def decide(payload: dict) -> dict | None:
-    """Return the hook's JSON reply, or None to let the call through."""
+    """Return the hook's JSON reply (deny or ask), or None to let the call through."""
     if is_off("GATE", "GUARD"):
         return None
     tool_input = payload.get("tool_input") or {}
     cwd = payload.get("cwd") or os.getcwd()
     tool = payload.get("tool_name")
     if tool == "Read":
-        found = ("read-secret", SECRET) if is_secret(tool_input.get("file_path") or "") else None
+        found = ("deny", "read-secret", SECRET) if is_secret(tool_input.get("file_path") or "") else None
     elif tool == "Grep":
-        found = ("read-secret", SECRET) if grep_names_secret(tool_input, cwd) else None
+        found = ("deny", "read-secret", SECRET) if grep_names_secret(tool_input, cwd) else None
     else:
         found = check_command(tool_input.get("command") or "", cwd)
     if not found:
         return None
-    rejections.record("guard", [found[0]], cwd)
+    decision, rule, reason = found
+    rejections.record("guard", [rule], cwd)
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": found[1],
+            "permissionDecision": decision,
+            "permissionDecisionReason": reason,
         }
     }
 

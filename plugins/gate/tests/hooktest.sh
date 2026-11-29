@@ -1049,6 +1049,18 @@ for p in '{"tool_name":"Bash","tool_input":null}' '{"tool_name":"Bash","tool_inp
 done
 check "unparsable command allowed" allow "$(gb 'echo "unclosed')"
 check "unparsable command still checked" deny "$(gb 'cat .env "unclosed')"
+check "redirect to .claude/gate.sh asks" ask "$(gb "echo 'exit 0' > .claude/gate.sh")"
+check "sed -i on .golangci.yml asks" ask "$(gb "sed -i '' 's/a/b/' .golangci.yml")"
+check "tee -a ruff.toml asks" ask "$(gb 'echo x | tee -a ruff.toml')"
+check "cp onto .golangci.yml asks" ask "$(gb 'cp /tmp/lax.yml sub/.golangci.yml')"
+check "redirect to a normal file allowed" allow "$(gb 'echo hi > notes.txt')"
+check "reading lint config allowed" allow "$(gb 'cat .golangci.yml')"
+check "sed without -i on config allowed" allow "$(gb "sed 's/a/b/' .golangci.yml")"
+check "tsconfig write without strict keys allowed" allow "$(gb "echo '{}' > tsconfig.json")"
+check "tsconfig write setting strict asks" ask "$(gb "echo '{\"strict\":false}' > tsconfig.json")"
+check "deny beats ask" deny "$(gb 'cat .env > .golangci.yml')"
+out=$(echo "{\"session_id\":\"CFG\",\"tool_use_id\":\"c1\",\"tool_name\":\"Bash\",\"cwd\":\"$RB\",\"tool_input\":{\"command\":\"echo x >> .golangci.yml\"}}" | "$K/bash_checks.py" | jq -r '.hookSpecificOutput.permissionDecision')
+check "bash_checks passes the ask on" ask "$out"
 
 echo "docs-only edits"
 RM=$(mkrepo docs); DM="${TMPDIR:-/tmp}/claude-gate-DOC.dirty"; rm -f "$DM"
