@@ -22,23 +22,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))  # shared modules live in scripts/
 
 import rejections
+from lint_config import is_config
 from offswitch import is_off
 
 GO = (".go",)
 TS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 PY = (".py",)
 SKIP_REASON = "This adds a skipped test. Allow it only if the skip is on purpose, not to hide a failure."
-CONFIG_NAMES = {
-    ".golangci.yml",
-    ".golangci.yaml",
-    ".golangci.toml",
-    ".golangci.json",
-    "ruff.toml",
-    ".ruff.toml",
-    "mypy.ini",
-    ".mypy.ini",
-}
-TS_STRICT_KEYS = ("strict", "noImplicit", "noUnused", "noUnchecked", "noFallthrough", "skipLibCheck", "exactOptional")
 SCANNED = set(GO + TS + PY)
 MAX_SCAN_BYTES = 1_000_000
 GENERATED = re.compile(r"^\s*(?://|#|/?\*).*(?:\bDO NOT EDIT\b|@generated\b)", re.MULTILINE)
@@ -151,29 +141,6 @@ def hits(pattern: re.Pattern[str], text: str) -> int:
 def adds(pattern: re.Pattern[str], pairs: list[tuple[str, str]]) -> bool:
     """Report whether the edit leaves more matches of pattern than it found."""
     return sum(hits(pattern, a) - hits(pattern, b) for b, a in pairs) > 0
-
-
-def touches(pairs: list[tuple[str, str]], words: tuple[str, ...]) -> bool:
-    """Report whether any word appears in the text the edit replaces or writes."""
-    return any(w in b or w in a for b, a in pairs for w in words)
-
-
-def is_config(path: Path, pairs: list[tuple[str, str]]) -> bool:
-    """Report whether the edit changes lint, type-check or gate config."""
-    name = path.name
-    if name in CONFIG_NAMES or name.startswith((".eslintrc", "eslint.config.")):
-        return True
-    if name == "gate.sh" and path.parent.name == ".claude":
-        return True
-    if name.startswith("tsconfig") and name.endswith(".json"):
-        return touches(pairs, TS_STRICT_KEYS)
-    if name == "pyproject.toml":
-        return touches(pairs, ("ruff", "mypy"))
-    if name == "setup.cfg":
-        return touches(pairs, ("mypy", "flake8"))
-    if name == "package.json":
-        return touches(pairs, ("eslintConfig",))
-    return False
 
 
 def findings(path: Path, tool_input: dict) -> list[tuple[str, str, str]]:
