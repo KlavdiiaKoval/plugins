@@ -416,6 +416,12 @@ echo "$out" | grep -q misspell
 check "lint config in a parent dir is used" 1 $?
 rm -f "$M" "$G"
 
+echo "$RP" >"$M"; echo "$RP/svc/foo" >"$G"
+out=$(echo '{"session_id":"T","stop_hook_active":false}' | CLAUDE_PLUGIN_OPTION_TRUSTED_ORGS= "$K/gate-repo.sh" 2>&1 >/dev/null)
+echo "$out" | grep -q misspell
+check "untrusted repo: its lint config is ignored" 0 $?
+rm -f "$M" "$G"
+
 echo "tests_check.py"
 # Run tests_check.py on a gh pr create in a repo; print nothing, return its exit code.
 tc() { python3 -c "import json;print(json.dumps({'cwd':'$1','tool_input':{'command':'gh'+' pr '+'create --body x'}}))" | "$H/tests_check.py" >/dev/null 2>&1; }
