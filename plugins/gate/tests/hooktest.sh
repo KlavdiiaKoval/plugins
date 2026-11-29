@@ -427,6 +427,19 @@ echo "{\"session_id\":\"T\",\"tool_input\":{\"file_path\":\"$RP/svc/foo/a.go\"}}
 check "edit in untrusted repo: its lint config is ignored" 2 $?
 rm -f "$M" "$G"
 
+RN=$(mkrepo outer/nested)
+printf 'version: "2"\nlinters:\n  default: none\n  enable: [govet]\n' >"$W/outer/.golangci.yml"
+git -C "$RN" update-ref refs/remotes/origin/main HEAD
+printf 'package p\n\n// A will recieve nothing.\nfunc A() int { return 1 }\n' >"$RN/a.go"
+echo "$RN" >"$M"; echo "$RN" >"$G"
+out=$(echo '{"session_id":"T","stop_hook_active":false}' | "$K/gate-repo.sh" 2>&1 >/dev/null)
+echo "$out" | grep -q misspell
+check "lint config above the repo root is ignored" 0 $?
+rm -f "$M" "$G"
+echo "{\"session_id\":\"T\",\"tool_input\":{\"file_path\":\"$RN/a.go\"}}" | "$K/gate-file.sh" >/dev/null 2>&1
+check "edit: lint config above the repo root is ignored" 2 $?
+rm -f "$M" "$G" "$W/outer/.golangci.yml"
+
 echo "tests_check.py"
 # Run tests_check.py on a gh pr create in a repo; print nothing, return its exit code.
 tc() { python3 -c "import json;print(json.dumps({'cwd':'$1','tool_input':{'command':'gh'+' pr '+'create --body x'}}))" | "$H/tests_check.py" >/dev/null 2>&1; }
