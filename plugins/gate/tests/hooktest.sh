@@ -666,6 +666,20 @@ mb pre; printf 'package p // b\n' >"$R10/same.go"; mb post
 grep -qxF "$R10" "$M"
 check "same-size rewrite of a dirty file marks the repo" 0 $?
 rm -f "$M" "$G"
+# Run the post side for call $1 in session T from cwd $2.
+mbpost() { echo "{\"session_id\":\"T\",\"tool_use_id\":\"$1\",\"cwd\":\"$2\"}" | "$K/mark-bash.sh" post >/dev/null 2>&1; }
+snap T u10 "$R10" "cd $R11 && sed -i.bak s/a/b/ o.go"
+printf 'package p\n\n// O is a fixture.\nfunc O() {}\n' >"$R11/o.go"; mbpost u10 "$R10"
+grep -qxF "$R11" "$M" && grep -qxF "$R11" "$G" && ! grep -qxF "$R10" "$M"
+check "cd into another repo marks that repo" 0 $?
+rm -f "$M" "$G" "$R11/o.go"
+snap T u11 "$R10" "git -C $R11 apply x.patch"
+printf 'package p\n\n// Q is a fixture.\nfunc Q() {}\n' >"$R11/q.go"; mbpost u11 "$R10"
+grep -qxF "$R11" "$M"
+check "git -C another repo marks that repo" 0 $?
+ls "${TMPDIR:-/tmp}"/claude-gate-T.u1[01]*.snap >/dev/null 2>&1
+check "post removes every snapshot of the call" 1 $?
+rm -f "$M" "$G" "$R11/q.go"
 mb pre; touch "$R10/same.go"; mb post
 [ -f "$M" ]
 check "touching a dirty file leaves no marker" 1 $?
