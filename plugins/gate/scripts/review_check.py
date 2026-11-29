@@ -36,6 +36,8 @@ Look for, in this order:
    server, transport, db or adapter package. Judge the layers from the repo's folders.
 7. A commit that changes money, auth, a migration or a public API, and has no `!` after
    its type in the subject, such as "fix(billing)!: ...". Kind "convention", high.
+8. Overbuilt change: a new abstraction, package, layer or rewrite where a small fix to the
+   existing code would solve the same problem.
 
 Ignore anything a formatter or linter already catches: spacing, import order,
 line length, missing types, unused variables.
