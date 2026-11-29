@@ -421,6 +421,11 @@ out=$(echo '{"session_id":"T","stop_hook_active":false}' | CLAUDE_PLUGIN_OPTION_
 echo "$out" | grep -q misspell
 check "untrusted repo: its lint config is ignored" 0 $?
 rm -f "$M" "$G"
+echo "{\"session_id\":\"T\",\"tool_input\":{\"file_path\":\"$RP/svc/foo/a.go\"}}" | "$K/gate-file.sh" >/dev/null 2>&1
+check "edit in trusted repo: its lint config is used" 0 $?
+echo "{\"session_id\":\"T\",\"tool_input\":{\"file_path\":\"$RP/svc/foo/a.go\"}}" | CLAUDE_PLUGIN_OPTION_TRUSTED_ORGS= "$K/gate-file.sh" >/dev/null 2>&1
+check "edit in untrusted repo: its lint config is ignored" 2 $?
+rm -f "$M" "$G"
 
 echo "tests_check.py"
 # Run tests_check.py on a gh pr create in a repo; print nothing, return its exit code.
