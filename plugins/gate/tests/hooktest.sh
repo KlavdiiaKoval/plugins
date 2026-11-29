@@ -950,6 +950,7 @@ check "package.json version bump allowed" allow "$(gd "$(ed "$GD/package.json" '
 if [ -x "${HOOKTEST_TS:-}/node_modules/.bin/tsc" ]; then
   RT="$W/tsrepo"; mkdir -p "$RT"; git -C "$RT" init -q -b main .
   git -C "$RT" config user.email t@t; git -C "$RT" config user.name t
+  git -C "$RT" remote add origin "git@github.com:acme/tsrepo.git"
   ln -s "$HOOKTEST_TS/node_modules" "$RT/node_modules"
   printf 'node_modules\nvendor\n' >"$RT/.gitignore"
   mkdir -p "$RT/vendor"; printf 'export declare const v: number = 1\n' >"$RT/vendor/bad.d.ts"
