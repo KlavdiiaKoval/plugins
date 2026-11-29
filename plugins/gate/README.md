@@ -33,7 +33,7 @@ Set these in `/config`, under the gate plugin.
 
 | Setting | What it does |
 | --- | --- |
-| `trusted_orgs` | Your team's git orgs, like `acme` for github.com/acme or `gitlab.com/acme`. Commit and PR rules apply only in their repos. Steps that run the repo's own code run only there too: tests, `node_modules/.bin`, `.venv/bin` and `.claude/gate.sh`. Other repos still get build, vet and lint. |
+| `trusted_orgs` | Your team's git orgs, like `acme` for github.com/acme or `gitlab.com/acme`. Commit and PR rules apply only in their repos. Steps that run the repo's own code run only there too: tests, `node_modules/.bin`, `.venv/bin`, `.claude/gate.sh` and the repo's golangci-lint config. Other repos still get build, vet and lint, with the plugin's lint config. |
 | `ticket_key` | Require a ticket key like `ABC-123` in PR titles. Off by default. |
 | `gate_off`, `guard_off`, `tests_off`, `review_off` | Turn off all checks, the edit and command guards, the tests check or the AI review. |
 

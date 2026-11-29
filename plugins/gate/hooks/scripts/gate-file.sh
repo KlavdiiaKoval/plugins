@@ -63,7 +63,8 @@ case "$f" in
   echo "$dir" >>"${TMPDIR:-/tmp}/claude-gate-$sid.gopkgs"
   if command -v golangci-lint >/dev/null 2>&1; then
     own=""
-    for name in .golangci.yml .golangci.yaml .golangci.toml .golangci.json; do
+    # A repo config can load linter plugins, so only trusted repos get theirs.
+    [ -n "$trusted" ] && for name in .golangci.yml .golangci.yaml .golangci.toml .golangci.json; do
       find_up "$dir" "$name" >/dev/null && { own=1; break; }
     done
     set -- run

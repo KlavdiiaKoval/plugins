@@ -204,7 +204,8 @@ check_module() {
   set -- run ./...
   [ -n "$base" ] && set -- run --new-from-rev="$base" ./...
   if [ -z "$own_gate" ]; then
-    if has_lint_config "$m"; then
+    # A repo config can load linter plugins, so only trusted repos get theirs.
+    if has_lint_config "$m" && is_trusted_repo "$m"; then
       lint_one "$m" "golangci-lint" "$@"
     else
       lint_one "$m" "golangci-lint" "$@" -c "$here/golangci.yml"
