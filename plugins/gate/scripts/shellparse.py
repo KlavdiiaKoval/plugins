@@ -1,7 +1,8 @@
 """Split a Bash tool command into the simple commands it runs, for the guard and the message and PR checks.
 
-Comments and heredoc bodies are dropped, `$(cat <<EOF ... EOF)` bodies become one word, wrappers such as
-sudo, timeout or xargs are stripped, and `bash -c` and `eval` scripts are expanded in place.
+Comments are dropped, a heredoc body becomes the target of its `<<` redirect, `$(cat <<EOF ... EOF)` bodies
+become one word, wrappers such as sudo, timeout or xargs are stripped, and `bash -c`, `eval` and scripts fed to
+a shell on stdin are expanded in place.
 """
 
 from __future__ import annotations
@@ -19,6 +20,9 @@ HEREDOC_OP = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
 CAT_HEREDOC = re.compile(r"\$\(\s*cat\s*<<(-?)[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2[ \t]*\n")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+HEREDOC_MARK = "\x00"
+HEREDOC_SLOT = re.compile(r"\x00(\d+)\x00")
+STDIN_OPS = ("<<", "<<<")
 WRAPPER_FLAGS_WITH_ARG: dict[str, set[str]] = {
     "env": {"-u", "--unset", "-C", "--chdir", "-S", "--split-string"},
     "sudo": {
@@ -121,12 +125,14 @@ def inline_cat(text: str, i: int, quote: str) -> tuple[str, int] | None:
 def normalize(text: str) -> str:
     """Rewrite a script so shlex can split it.
 
-    Drops comments, line continuations and heredoc bodies, inlines `$(cat <<EOF)` bodies as one word,
-    and ends a command at each unquoted newline. Quote state carries across lines.
+    Drops comments and line continuations, makes each heredoc body the quoted target of its `<<`,
+    inlines `$(cat <<EOF)` bodies as one word, and ends a command at each unquoted newline.
+    Quote state carries across lines.
     """
     out: list[str] = []
     quote = ""
     pending: list[tuple[str, bool]] = []
+    bodies: list[str] = []
     i = 0
     while i < len(text):
         ch = text[i]
@@ -160,7 +166,8 @@ def normalize(text: str) -> str:
             match = HEREDOC_OP.match(text, i)
             if match:
                 pending.append((match.group(3), bool(match.group(1))))
-                out.append(" ")
+                # The body comes after the line ends, so a placeholder holds its place until then.
+                out.append(f" << {HEREDOC_MARK}{len(bodies) + len(pending) - 1}{HEREDOC_MARK} ")
                 i = match.end()
             else:
                 out.append("<<")
@@ -170,12 +177,14 @@ def normalize(text: str) -> str:
             i += 1
             for word, dash in pending:
                 found = heredoc_body(text, i, word, dash)
+                bodies.append(found[0] if found else text[i:])
                 i = found[1] if found else len(text)
             pending = []
         else:
             out.append(ch)
             i += 1
-    return "".join(out)
+    bodies += [""] * len(pending)
+    return HEREDOC_SLOT.sub(lambda m: shlex.quote(bodies[int(m.group(1))]), "".join(out))
 
 
 def tokens(text: str) -> list[str]:
@@ -254,6 +263,20 @@ def nested_script(words: list[str]) -> str | None:
     return None
 
 
+def stdin_script(words: list[str], redirects: list[tuple[str, str]]) -> str | None:
+    """Return the script a shell reads from a heredoc or here-string, as in `bash <<EOF`, or None.
+
+    A shell given a script file reads the heredoc as data, so that returns None, unless -s is set.
+    """
+    if not words or os.path.basename(words[0]) not in SHELLS:
+        return None
+    args = words[1:]
+    if any(not a.startswith("-") for a in args) and "-s" not in args:
+        return None
+    bodies = [target for op, target in redirects if op in STDIN_OPS]
+    return bodies[-1] if bodies else None
+
+
 def cd_target(here: str, words: list[str]) -> str:
     """Return the directory a `cd` moves to, or here when it cannot be worked out."""
     args = [w for w in words[1:] if w not in ("-L", "-P", "--")]
@@ -273,7 +296,7 @@ def expand(raw: list[tuple[list[str], list[tuple[str, str]]]], cwd: str, depth: 
         yield Command(stripped, here, redirects)
         if stripped and stripped[0] == "cd":
             here = cd_target(here, stripped)
-        elif depth < MAX_DEPTH and (script := nested_script(stripped)) is not None:
+        elif depth < MAX_DEPTH and (script := nested_script(stripped) or stdin_script(stripped, redirects)) is not None:
             try:
                 yield from expand(raw_commands(tokens(normalize(script))), here, depth + 1)
             except ValueError:

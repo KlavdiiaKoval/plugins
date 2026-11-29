@@ -23,7 +23,7 @@ import rejections
 from offswitch import is_off
 from ghpr import GIT_FLAGS_WITH_ARG
 from lint_config import is_config
-from shellparse import Command, commands, loose_commands
+from shellparse import STDIN_OPS, Command, commands, loose_commands
 
 MAIN = {"main", "master"}
 PUSH_VALUE_FLAGS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
@@ -117,9 +117,9 @@ def reads_secret(cmd: Command) -> bool:
     """Report whether a command could read a secrets file: it names one, whatever the program.
 
     Safe programs (ls, test, touch, echo...) and the destination of cp or mv are allowed, and so
-    is writing a secrets file through `>`.
+    is writing a secrets file through `>`. Code an interpreter reads from a heredoc is checked too.
     """
-    if any("<" in op and op != "<<<" and word_names_secret(target, cmd.cwd) for op, target in cmd.redirects):
+    if any("<" in op and op not in STDIN_OPS and word_names_secret(target, cmd.cwd) for op, target in cmd.redirects):
         return True
     if not cmd.words:
         return False
@@ -129,7 +129,8 @@ def reads_secret(cmd: Command) -> bool:
     words = cmd.words[:-1] if prog in COPY_PROGRAMS else cmd.words
     if any(word_names_secret(w, cmd.cwd) for w in words if not (prog in COPY_PROGRAMS and w.startswith("-"))):
         return True
-    return bool(INTERPRETERS.match(prog)) and any(code_names_secret(w, cmd.cwd) for w in cmd.words[1:])
+    stdin = [target for op, target in cmd.redirects if op in STDIN_OPS]
+    return bool(INTERPRETERS.match(prog)) and any(code_names_secret(w, cmd.cwd) for w in [*cmd.words[1:], *stdin])
 
 
 def grep_names_secret(tool_input: dict, cwd: str) -> bool:

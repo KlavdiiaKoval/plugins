@@ -666,6 +666,20 @@ mb pre; printf 'package p // b\n' >"$R10/same.go"; mb post
 grep -qxF "$R10" "$M"
 check "same-size rewrite of a dirty file marks the repo" 0 $?
 rm -f "$M" "$G"
+# Run the post side for call $1 in session T from cwd $2.
+mbpost() { echo "{\"session_id\":\"T\",\"tool_use_id\":\"$1\",\"cwd\":\"$2\"}" | "$K/mark-bash.sh" post >/dev/null 2>&1; }
+snap T u10 "$R10" "cd $R11 && sed -i.bak s/a/b/ o.go"
+printf 'package p\n\n// O is a fixture.\nfunc O() {}\n' >"$R11/o.go"; mbpost u10 "$R10"
+grep -qxF "$R11" "$M" && grep -qxF "$R11" "$G" && ! grep -qxF "$R10" "$M"
+check "cd into another repo marks that repo" 0 $?
+rm -f "$M" "$G" "$R11/o.go"
+snap T u11 "$R10" "git -C $R11 apply x.patch"
+printf 'package p\n\n// Q is a fixture.\nfunc Q() {}\n' >"$R11/q.go"; mbpost u11 "$R10"
+grep -qxF "$R11" "$M"
+check "git -C another repo marks that repo" 0 $?
+ls "${TMPDIR:-/tmp}"/claude-gate-T.u1[01]*.snap >/dev/null 2>&1
+check "post removes every snapshot of the call" 1 $?
+rm -f "$M" "$G" "$R11/q.go"
 mb pre; touch "$R10/same.go"; mb post
 [ -f "$M" ]
 check "touching a dirty file leaves no marker" 1 $?
@@ -1029,6 +1043,12 @@ check "guard off allows" allow "$(CLAUDE_GUARD_OFF=1 gb 'git push --force')"
 check "push after a comment line denied" deny "$(gb $'echo hi # note\ngit push -f')"
 check "push after a heredoc with a quote denied" deny "$(gb $'cat > f <<\'EOF\'\nit\'s\nEOF\ngit push -f')"
 check "heredoc body naming .env allowed" allow "$(gb $'cat > notes <<\'EOF\'\ncat .env\nEOF')"
+check "python heredoc reading .env denied" deny "$(gb $'python3 <<\'EOF\'\nprint(open(".env").read())\nEOF')"
+check "python here-string reading .env denied" deny "$(gb $'python3 <<< "print(open(\'.env\').read())"')"
+check "bash heredoc force push denied" deny "$(gb $'bash <<EOF\ngit push --force origin main\nEOF')"
+check "sh -s heredoc reading .env denied" deny "$(gb $'sh -s <<\'EOF\'\ncat .env\nEOF')"
+check "bash script with heredoc data allowed" allow "$(gb $'bash run.sh <<\'EOF\'\ngit push -f\nEOF')"
+check "two heredocs on one line: second body checked" deny "$(gb $'cat <<A; bash <<B\nfine\nA\ngit push -f\nB')"
 check "hash inside quotes and \${#x} kept" deny "$(gb 'echo "a # b" ${#x}; git push -f')"
 for c in "sudo -u me git push -f" "timeout 30 git push -f" "nice git push -f" "sh -lc 'git push -f'" "xargs git push -f" 'eval "git push -f"' "git push --mirror"; do
   check "denied: $c" deny "$(gb "$c")"

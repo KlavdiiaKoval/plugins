@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# PostToolUse hook on Bash: mark the repo for gate-repo.sh when a shell command
-# changed the working tree. Usage: mark-bash.sh post
+# PostToolUse hook on Bash: mark each repo for gate-repo.sh whose working tree a
+# shell command changed. Usage: mark-bash.sh post
 #
 # bash_checks.py (via snapshot.py) writes the snapshot this compares against
-# before the call; the snapshot and hash cache formats must match it.
+# before the call, one per repo the command could touch; the snapshot and hash cache formats must match it.
 #
 # A dirty or untracked file counts as changed when it appears, disappears, or its
 # content hash differs. Hashes are taken only for files whose mtime or size moved,
@@ -18,9 +18,7 @@ mode="${1:-}"
 input=$(cat)
 sid=$(printf '%s' "$input" | jq -r '.session_id // "nosession"')
 tid=$(printf '%s' "$input" | jq -r '.tool_use_id // "notool"')
-cwd=$(printf '%s' "$input" | jq -r '.cwd // empty')
 tmp="${TMPDIR:-/tmp}"
-snap="$tmp/claude-gate-$sid.$tid.snap"
 max_hash=4194304
 
 # Print "mtime:size path" for each dirty or untracked file, from one git status and one stat
@@ -64,11 +62,11 @@ else
   stat_fmt=(-f '%Fm:%z %N')
 fi
 
-case "$mode" in
-post)
-  [ -f "$snap" ] || exit 0
+# Compare one snapshot with the repo's tree now, mark the repo when it changed, and delete it.
+post_one() {
+  local snap="$1" root cache now moved fresh same changed marker
   root=$(head -n 1 "$snap")
-  [ -d "$root" ] || { rm -f "$snap"; exit 0; }
+  [ -d "$root" ] || { rm -f "$snap"; return 0; }
   cache=$(cache_file)
   [ -f "$cache" ] || : >"$cache"
   now=$(state | sort)
@@ -85,13 +83,20 @@ post)
   changed=$(comm -3 <(tail -n +2 "$snap") <(printf '%s\n' "$now" | grep -v '^$') | sed -E 's/^[[:space:]]*[^ ]+ //' | sort -u)
   rm -f "$snap"
   changed=$(printf '%s\n' "$changed" | grep -vxF -f <(printf '%s\n' "$same" | grep -v '^$') | grep -vE '\.mdx?$')
-  [ -n "$changed" ] || exit 0
+  [ -n "$changed" ] || return 0
   marker="$tmp/claude-gate-$sid.dirty"
   grep -qxF "$root" "$marker" 2>/dev/null || echo "$root" >>"$marker"
   printf '%s\n' "$changed" | grep -E '(\.go|(^|/)go\.(mod|sum))$' |
     while IFS= read -r f; do
       dirname "$root/$f"
     done >>"$tmp/claude-gate-$sid.gopkgs"
+}
+
+case "$mode" in
+post)
+  for snap in "$tmp/claude-gate-$sid.$tid.snap" "$tmp/claude-gate-$sid.$tid."[0-9]*.snap; do
+    [ -f "$snap" ] && post_one "$snap"
+  done
   ;;
 esac
 exit 0
