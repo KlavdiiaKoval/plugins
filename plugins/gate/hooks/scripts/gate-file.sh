@@ -38,11 +38,12 @@ new_only() {
   fi
 }
 
-# Print the first path rel found in dir or a parent.
+# Print the first path rel found in dir or a parent, not above stop when given.
 find_up() {
-  local d="$1" rel="$2"
+  local d="$1" rel="$2" stop="${3:-}"
   while [ "$d" != "/" ]; do
     [ -e "$d/$rel" ] && { echo "$d/$rel"; return 0; }
+    [ -n "$stop" ] && [ "$d" -ef "$stop" ] && break
     d=$(dirname "$d")
   done
   return 1
@@ -65,7 +66,7 @@ case "$f" in
     own=""
     # A repo config can load linter plugins, so only trusted repos get theirs.
     [ -n "$trusted" ] && for name in .golangci.yml .golangci.yaml .golangci.toml .golangci.json; do
-      find_up "$dir" "$name" >/dev/null && { own=1; break; }
+      find_up "$dir" "$name" "$root" >/dev/null && { own=1; break; }
     done
     set -- run
     [ -z "$own" ] && set -- "$@" -c "$here/golangci.yml"

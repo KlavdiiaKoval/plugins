@@ -181,13 +181,14 @@ module_of() {
   done
 }
 
-# Succeed when a golangci-lint config exists in a dir or above.
+# Succeed when a golangci-lint config exists in a dir or above it, up to the repo root.
 has_lint_config() {
-  local d="$1" name
+  local d="$1" root="$2" name
   while [ "$d" != "/" ]; do
     for name in .golangci.yml .golangci.yaml .golangci.toml .golangci.json; do
       [ -e "$d/$name" ] && return 0
     done
+    [ -n "$root" ] && [ "$d" -ef "$root" ] && break
     d=$(dirname "$d")
   done
   return 1
@@ -195,7 +196,7 @@ has_lint_config() {
 
 # Build, vet and lint one Go module; with the repo's own gate.sh only the lint floor runs.
 check_module() {
-  local m="$1" root="$2" base="$3" own_gate="$4"
+  local m="$1" root="$2" base="$3" own_gate="$4" trusted="$5"
   if [ -z "$own_gate" ]; then
     run "$m" "go build" go build ./...
     run_new "$m" "$root" "go vet" "$base" go vet ./...
@@ -205,7 +206,7 @@ check_module() {
   [ -n "$base" ] && set -- run --new-from-rev="$base" ./...
   if [ -z "$own_gate" ]; then
     # A repo config can load linter plugins, so only trusted repos get theirs.
-    if has_lint_config "$m" && is_trusted_repo "$m"; then
+    if [ -n "$trusted" ] && has_lint_config "$m" "$root"; then
       lint_one "$m" "golangci-lint" "$@"
     else
       lint_one "$m" "golangci-lint" "$@" -c "$here/golangci.yml"
@@ -355,7 +356,7 @@ while IFS= read -r root; do
       owned_by "$pkg" "$root" && module_of "$pkg" "$root"
     done <<<"$pkgs" | sort -u)
     while IFS= read -r m; do
-      [ -n "$m" ] && check_module "$m" "$root" "$base" "$own_gate"
+      [ -n "$m" ] && check_module "$m" "$root" "$base" "$own_gate" "$trusted"
     done <<<"$mods"
   fi
 
