@@ -28,7 +28,8 @@ max_hash=4194304
 state() {
   git -C "$root" status --porcelain=v1 -z -uall --no-renames 2>/dev/null |
     tr '\0' '\n' | cut -c4- | tr '\n' '\0' |
-    (cd "$root" && xargs -0 stat "${stat_fmt[@]}" 2>/dev/null)
+    (cd "$root" && xargs -0 stat "${stat_fmt[@]}" 2>/dev/null) |
+    sed -E 's/^([0-9]+)\.[0-9-]+ [0-9:]+\.([0-9]+) [+-][0-9]+:/\1.\2:/'
 }
 
 # Print the hash cache file for the repo in $root.
@@ -57,7 +58,8 @@ write_cache() {
 }
 
 if stat --version >/dev/null 2>&1; then
-  stat_fmt=(-c '%.9Y:%s %n')
+  # GNU %.9Y rounds the nanoseconds; take them from %y so lines match snapshot.py.
+  stat_fmt=(-c '%Y.%y:%s %n')
 else
   stat_fmt=(-f '%Fm:%z %N')
 fi
