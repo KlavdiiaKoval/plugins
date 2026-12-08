@@ -1286,6 +1286,7 @@ git -C "$RNX" remote set-url origin git@github.com:acme/x.git
 (. "$P/scripts/lib.sh"; is_trusted_repo "$RNX"); check "lib.sh: ssh remote is trusted" 0 $?
 git -C "$RNX" remote set-url origin https://github.com/someone/notours.git
 check "ticket key off: title without a key passes" 0 "$(CLAUDE_PLUGIN_OPTION_TICKET_KEY=false mc "gh pr create --title 'fix(sync): retry failed syncs' --body '$LOBODY'")"
+check "ticket key on: one-letter key passes" 0 "$(mc "gh pr create --draft --title 'fix(sync): retry failed syncs (S-1)' --body 'Adds lo for chunking.$TAIL'")"
 check "ticket key on: title without a key blocks" 2 "$(mc "gh pr create --title 'fix(sync): retry failed syncs' --body '$LOBODY'")"
 check "-R trusted repo checked from outside" 2 "$(mc "gh pr create -R acme/x --title 'fix(sync): retry failed syncs' --body '$LOBODY'" "$RNX")"
 for p in '{"tool_input":null}' '{"tool_input":{"command":null}}' '[1]' 'not json'; do
