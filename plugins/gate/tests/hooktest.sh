@@ -1457,6 +1457,28 @@ for t in mcp__claude_ai_Linear__save_issue mcp__claude_ai_Linear__create_issue m
 done
 check "matcher hits the Linear write tools only" " save_issue create_issue update_issue" "$hit"
 
+echo "doc check"
+# Run doc_check.py on one doc and print its exit code.
+dc() { printf '%s\n' "$1" >"$W/doc.md"; "$H/doc_check.py" "${@:2}" "$W/doc.md" >"$W/doc.out" 2>&1; echo $?; }
+words() { for i in $(seq 1 "$1"); do printf 'word '; done; echo; }
+check "short doc passes" 0 "$(dc $'# T\n\nFor engineers. It runs here.')"
+check "prose over the budget fails" 1 "$(dc "# T"$'\n\n'"$(words 601)")"
+check "words in code blocks don't count" 0 "$(dc "# T"$'\n\n```\n'"$(words 600)"$'\n```')"
+check "words in details don't count" 0 "$(dc "# T"$'\n\n<details><summary>More</summary>\n\n'"$(words 600)"$'\n\n</details>')"
+check "budget flag raises the limit" 0 "$(dc "# T"$'\n\n'"$(words 601)" --budget 700)"
+check "seven bullets in a section fail" 1 "$(dc $'# T\n\n## S\n\n- a\n- b\n- c\n- d\n- e\n- f\n- g')"
+check "six bullets per section pass" 0 "$(dc $'# T\n\n## S\n\n- a\n- b\n- c\n- d\n- e\n- f\n\n## U\n\n- a\n- b')"
+check "bullets in details don't count" 0 "$(dc $'# T\n\n## S\n\n<details>\n\n- a\n- b\n- c\n- d\n- e\n- f\n- g\n\n</details>')"
+check "two tables in a section fail" 1 "$(dc $'# T\n\n## S\n\n| a |\n| - |\n| 1 |\n\n| b |\n| - |\n| 2 |')"
+check "a numbered how-to is a list too" 1 "$(dc $'# T\n\n## S\n\n1. a\n2. b\n3. c\n4. d\n5. e\n6. f\n7. g')"
+if command -v mmdc >/dev/null; then
+  check "a valid diagram passes" 0 "$(dc $'# T\n\n```mermaid\nflowchart LR\n  a --> b\n```')"
+  check "a reserved node id fails" 1 "$(dc $'# T\n\n```mermaid\nflowchart LR\n  call --> b\n```')"
+  grep -q "line 3" "$W/doc.out"; check "a bad diagram names its line" 0 "$?"
+fi
+check "no-render skips mmdc" 0 "$(dc $'# T\n\n```mermaid\nflowchart LR\n  call --> b\n```' --no-render)"
+check "a missing file fails" 2 "$("$H/doc_check.py" "$W/nope.md" >/dev/null 2>&1; echo $?)"
+
 echo "$pass passed, $fail failed"
 rm -rf "$W"
 [ "$fail" -eq 0 ]

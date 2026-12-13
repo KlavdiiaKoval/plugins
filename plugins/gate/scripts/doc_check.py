@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Check markdown docs against the doc-conventions skill: a prose word budget, short sections, diagrams that render.
+
+Usage: doc_check.py [--budget N] [--no-render] FILE...
+Exits 0 when every file passes, 1 when one has a problem, 2 when a file can't be read.
+Code blocks and <details> blocks don't count toward the budget or the section limits.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from prose import LIST_ITEM, prose_lines
+
+WORD_BUDGET = 600
+SECTION_MAX_ITEMS = 6
+SECTION_MAX_TABLES = 1
+HEADING = re.compile(r"#{1,6}\s")
+LINK_TARGET = re.compile(r"\]\([^)]*\)")
+WORD = re.compile(r"[A-Za-z0-9][\w'-]*")
+MERMAID_FENCE = re.compile(r"\s*(`{3,}|~{3,})\s*mermaid\s*$")
+
+
+def visible_lines(text: str) -> list[tuple[int, str]]:
+    """Return (line number, line) pairs a reader sees at once: outside code blocks and <details> blocks."""
+    lines: list[tuple[int, str]] = []
+    depth = 0
+    for n, line in prose_lines(text):
+        opens, closes = line.count("<details"), line.count("</details>")
+        if depth == 0 and not opens:
+            lines.append((n, line))
+        depth = max(0, depth + opens - closes)
+    return lines
+
+
+def word_count(lines: list[tuple[int, str]]) -> int:
+    """Return the number of words in lines, without link targets or table rules."""
+    return sum(len(WORD.findall(LINK_TARGET.sub("]", line))) for _, line in lines)
+
+
+def section_problems(lines: list[tuple[int, str]]) -> list[str]:
+    """Return a problem for each section with too many top-level list items or tables."""
+    problems: list[str] = []
+    sections: list[tuple[int, str, list[str]]] = [(1, "top", [])]
+    for n, line in lines:
+        if HEADING.match(line):
+            sections.append((n, line.strip("# \t"), []))
+        else:
+            sections[-1][2].append(line)
+    for n, name, body in sections:
+        items = sum(1 for line in body if LIST_ITEM.match(line))
+        tables = sum(1 for prev, line in zip(["", *body], body) if line.lstrip().startswith("|") and not prev.lstrip().startswith("|"))
+        if items > SECTION_MAX_ITEMS:
+            problems.append(f"line {n}: section {name!r} has {items} list items. Aim for 5, or move the rest to a <details> block.")
+        if tables > SECTION_MAX_TABLES:
+            problems.append(f"line {n}: section {name!r} has {tables} tables. Keep one, or split the section.")
+    return problems
+
+
+def mermaid_blocks(text: str) -> list[tuple[int, str]]:
+    """Return (fence line number, source) for each ```mermaid block."""
+    blocks: list[tuple[int, str]] = []
+    fence, start = "", 0
+    body: list[str] = []
+    for n, line in enumerate(text.splitlines(), start=1):
+        if fence:
+            if line.strip().startswith(fence) and not line.strip().lstrip(fence[0]):
+                blocks.append((start, "\n".join(body)))
+                fence = ""
+            else:
+                body.append(line)
+        elif m := MERMAID_FENCE.match(line):
+            fence, start, body = m.group(1), n, []
+    return blocks
+
+
+def render_problems(text: str, mmdc: str) -> list[str]:
+    """Render each Mermaid block with mmdc and return a problem for each one that fails, with mmdc's first error line."""
+    problems: list[str] = []
+    with tempfile.TemporaryDirectory() as tmp:
+        src, out = Path(tmp, "d.mmd"), Path(tmp, "d.svg")
+        for n, source in mermaid_blocks(text):
+            src.write_text(source)
+            run = subprocess.run([mmdc, "-q", "-i", str(src), "-o", str(out)], capture_output=True, text=True, check=False)
+            if run.returncode:
+                error = next((line.strip() for line in run.stderr.splitlines() if line.strip()), "unknown error")
+                problems.append(f"line {n}: the diagram doesn't render: {error}")
+    return problems
+
+
+def check(text: str, budget: int, mmdc: str | None) -> list[str]:
+    """Return every problem in one doc's text."""
+    lines = visible_lines(text)
+    problems: list[str] = []
+    words = word_count(lines)
+    if words > budget:
+        problems.append(f"{words} words of visible prose, over the budget of {budget}. Cut, draw it, or move reference tables into <details>.")
+    problems += section_problems(lines)
+    if mmdc:
+        problems += render_problems(text, mmdc)
+    return problems
+
+
+def main() -> int:
+    """Check each file named on the command line and print its problems."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("files", nargs="+", type=Path)
+    parser.add_argument("--budget", type=int, default=WORD_BUDGET, help="max words of visible prose per doc")
+    parser.add_argument("--no-render", action="store_true", help="skip rendering Mermaid blocks")
+    args = parser.parse_args()
+    mmdc = None if args.no_render else shutil.which("mmdc")
+    if not args.no_render and not mmdc:
+        print("mmdc not found: diagrams not rendered. Install @mermaid-js/mermaid-cli.", file=sys.stderr)
+    status = 0
+    for path in args.files:
+        try:
+            text = path.read_text()
+        except OSError as e:
+            print(f"{path}: {e.strerror}", file=sys.stderr)
+            return 2
+        problems = check(text, args.budget, mmdc)
+        words = word_count(visible_lines(text))
+        print(f"{path}: {words} words" + ("" if problems else ", ok"))
+        for p in problems:
+            print(f"  {p}")
+        status = status or int(bool(problems))
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())
