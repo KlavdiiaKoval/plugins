@@ -1473,6 +1473,7 @@ check "two tables in a section fail" 1 "$(dc $'# T\n\n## S\n\n| a |\n| - |\n| 1 
 check "a numbered how-to is a list too" 1 "$(dc $'# T\n\n## S\n\n1. a\n2. b\n3. c\n4. d\n5. e\n6. f\n7. g')"
 check "setext headings start sections" 0 "$(dc $'T\n=\n\nInstall\n-------\n\n- a\n- b\n- c\n- d\n\nUsage\n-----\n\n- a\n- b\n- c\n- d')"
 check "indented headings start sections" 0 "$(dc $'# T\n\n   ## S\n\n- a\n- b\n- c\n- d\n\n   ## U\n\n- a\n- b\n- c\n- d')"
+check "front matter isn't prose" 0 "$(dc $'---\ntitle: Foo\ntags:\n- a\n- b\n- c\n- d\n- e\n- f\n- g\n---\n\n# T\n\nok' --no-render)"
 check "a rule doesn't start a section" 1 "$(dc $'# T\n\n- a\n- b\n- c\n- d\n\n---\n\n- e\n- f\n- g')"
 check "a non-UTF-8 doc can't be read" 2 "$(printf '# T\n\xff\n' >"$W/latin.md"; "$H/doc_check.py" --no-render "$W/latin.md" >/dev/null 2>&1; echo $?)"
 printf '# T\n\nok\n' >"$W/ok.md"

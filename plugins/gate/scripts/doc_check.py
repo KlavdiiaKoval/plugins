@@ -34,11 +34,22 @@ class RenderUnavailable(Exception):
     """mmdc can't start its browser, so no diagram can be rendered."""
 
 
+def front_matter_end(text: str) -> int:
+    """Return the line number that closes a leading YAML front matter block, or 0 when the doc has none."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return 0
+    return next((n for n, line in enumerate(lines[1:], start=2) if line.strip() in ("---", "...")), 0)
+
+
 def visible_lines(text: str) -> list[tuple[int, str]]:
     """Return (line number, line) pairs a reader sees at once: outside code blocks and <details> blocks."""
     lines: list[tuple[int, str]] = []
     depth = 0
+    skip = front_matter_end(text)
     for n, line in prose_lines(text):
+        if n <= skip:
+            continue
         opens, closes = line.count("<details"), line.count("</details>")
         if depth == 0 and not opens:
             lines.append((n, line))
