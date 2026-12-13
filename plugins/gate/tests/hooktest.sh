@@ -1474,6 +1474,8 @@ check "a numbered how-to is a list too" 1 "$(dc $'# T\n\n## S\n\n1. a\n2. b\n3. 
 check "setext headings start sections" 0 "$(dc $'T\n=\n\nInstall\n-------\n\n- a\n- b\n- c\n- d\n\nUsage\n-----\n\n- a\n- b\n- c\n- d')"
 check "indented headings start sections" 0 "$(dc $'# T\n\n   ## S\n\n- a\n- b\n- c\n- d\n\n   ## U\n\n- a\n- b\n- c\n- d')"
 check "front matter isn't prose" 0 "$(dc $'---\ntitle: Foo\ntags:\n- a\n- b\n- c\n- d\n- e\n- f\n- g\n---\n\n# T\n\nok' --no-render)"
+check "a rule after a code block doesn't start a section" 1 "$(dc $'# T\n\n- a\n- b\n- c\n- d\n\nRun this:\n```\nmake\n```\n---\n\n- e\n- f\n- g')"
+check "indented, plus and paren items count" 1 "$(dc $'# T\n\n - a\n - b\n+ c\n+ d\n1) e\n2) f\n3) g')"
 check "a rule doesn't start a section" 1 "$(dc $'# T\n\n- a\n- b\n- c\n- d\n\n---\n\n- e\n- f\n- g')"
 check "a non-UTF-8 doc can't be read" 2 "$(printf '# T\n\xff\n' >"$W/latin.md"; "$H/doc_check.py" --no-render "$W/latin.md" >/dev/null 2>&1; echo $?)"
 printf '# T\n\nok\n' >"$W/ok.md"
@@ -1485,6 +1487,8 @@ if command -v mmdc >/dev/null; then
   grep -q "line 3" "$W/doc.out"; check "a bad diagram names its line" 0 "$?"
   grep -q "render: Error: Parse error" "$W/doc.out"; check "a bad diagram shows mmdc's error" 0 "$?"
   check "a diagram shown as an example isn't rendered" 0 "$(dc $'# T\n\n````markdown\n```mermaid\nflowchart LR\n  call --> b\n```\n````')"
+  check "a diagram in indented code isn't rendered" 0 "$(dc $'# T\n\nText.\n\n    ```mermaid\n    flowchart LR\n      call --> b\n    ```')"
+  check "a diagram in a list item is rendered" 1 "$(dc $'# T\n\n- Step:\n    ```mermaid\n    flowchart LR\n      call --> b\n    ```')"
 fi
 check "no-render skips mmdc" 0 "$(dc $'# T\n\n```mermaid\nflowchart LR\n  call --> b\n```' --no-render)"
 check "a missing file fails" 2 "$("$H/doc_check.py" "$W/nope.md" >/dev/null 2>&1; echo $?)"

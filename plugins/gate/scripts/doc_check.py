@@ -23,6 +23,7 @@ SECTION_MAX_ITEMS = 6
 SECTION_MAX_TABLES = 1
 HEADING = re.compile(r" {0,3}#{1,6}\s")
 SETEXT_RULE = re.compile(r" {0,3}(=+|-+)\s*$")
+TOP_ITEM = re.compile(r" {0,3}([-*+]|\d+[.)])\s")
 LINK_TARGET = re.compile(r"\]\([^)]*\)")
 WORD = re.compile(r"[A-Za-z0-9][\w'-]*")
 MERMAID_INFO = re.compile(r"[`~]{3,}\s*mermaid\s*$")
@@ -72,19 +73,20 @@ def section_problems(lines: list[tuple[int, str]]) -> list[str]:
     """Return a problem for each section with too many top-level list items or tables."""
     problems: list[str] = []
     sections: list[tuple[int, str, list[str]]] = [(1, "top", [])]
-    prev = ""
+    prev, prev_n = "", 0
     for n, line in lines:
         if HEADING.match(line):
             sections.append((n, line.strip("# \t"), []))
-        elif SETEXT_RULE.match(line) and is_paragraph(prev) and sections[-1][2]:
+        # A code or details block between them hides the paragraph, so the rule is a thematic break.
+        elif SETEXT_RULE.match(line) and n == prev_n + 1 and is_paragraph(prev) and sections[-1][2]:
             # The line above is the heading text: move it out of the section before.
             sections[-1][2].pop()
             sections.append((n - 1, prev.strip(), []))
         else:
             sections[-1][2].append(line)
-        prev = line
+        prev, prev_n = line, n
     for n, name, body in sections:
-        items = sum(1 for line in body if LIST_ITEM.match(line))
+        items = sum(1 for line in body if TOP_ITEM.match(line))
         tables = sum(1 for prev, line in zip(["", *body], body) if line.lstrip().startswith("|") and not prev.lstrip().startswith("|"))
         if items > SECTION_MAX_ITEMS:
             problems.append(f"line {n}: section {name!r} has {items} list items. Aim for 5, or move the rest to a <details> block.")
@@ -97,6 +99,7 @@ def mermaid_blocks(text: str) -> list[tuple[int, str]]:
     """Return (fence line number, source) for each top-level ```mermaid block, not one nested in another code block."""
     blocks: list[tuple[int, str]] = []
     fence, start, mermaid = "", 0, False
+    code = in_item = False
     body: list[str] = []
     for n, line in enumerate(text.splitlines(), start=1):
         stripped = line.strip()
@@ -107,9 +110,16 @@ def mermaid_blocks(text: str) -> list[tuple[int, str]]:
                 fence = ""
             else:
                 body.append(line)
+        # An indented line outside a list item is code, so a fence in it is only text.
+        elif line.startswith(("    ", "\t")) and (code or not in_item):
+            code = True
         elif opener := FENCE.match(stripped):
             fence, start, body = opener.group(1) or opener.group(2), n, []
             mermaid = bool(MERMAID_INFO.match(stripped))
+            code = in_item = False
+        else:
+            code = False
+            in_item = bool(LIST_ITEM.match(stripped)) or (in_item and bool(stripped))
     return blocks
 
 
