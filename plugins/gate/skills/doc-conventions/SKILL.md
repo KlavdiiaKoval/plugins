@@ -104,10 +104,10 @@ Aim for about 500 words of visible prose a doc: everything outside code blocks, 
 
 ## Check it
 
-Run the gate plugin's checker on every doc you touched before you commit:
+Run the gate plugin's checker before you commit. Name each doc you touched, not a glob that may match nothing:
 
 ```sh
-python3 ${CLAUDE_SKILL_DIR}/../../scripts/doc_check.py README.md docs/*.md
+python3 ${CLAUDE_SKILL_DIR}/../../scripts/doc_check.py README.md docs/runbook.md
 ```
 
 It fails a doc over 600 words of visible prose (`--budget` changes it), a section with more than 6 list items or more than one table, and a Mermaid block that `mmdc` can't render, with the line of the block. It needs `mmdc` (`npm i -g @mermaid-js/mermaid-cli`) for the render check; without it, it says so and skips that part.
