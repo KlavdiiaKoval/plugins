@@ -16,15 +16,22 @@ import sys
 import tempfile
 from pathlib import Path
 
-from prose import LIST_ITEM, prose_lines
+from prose import FENCE, LIST_ITEM, prose_lines
 
 WORD_BUDGET = 600
 SECTION_MAX_ITEMS = 6
 SECTION_MAX_TABLES = 1
-HEADING = re.compile(r"#{1,6}\s")
+HEADING = re.compile(r" {0,3}#{1,6}\s")
+SETEXT_RULE = re.compile(r" {0,3}(=+|-+)\s*$")
 LINK_TARGET = re.compile(r"\]\([^)]*\)")
 WORD = re.compile(r"[A-Za-z0-9][\w'-]*")
-MERMAID_FENCE = re.compile(r"\s*(`{3,}|~{3,})\s*mermaid\s*$")
+MERMAID_INFO = re.compile(r"[`~]{3,}\s*mermaid\s*$")
+RENDER_TIMEOUT = 60
+BROWSER_FAILED = ("Failed to launch the browser", "Could not find Chrome", "Tried to find the browser")
+
+
+class RenderUnavailable(Exception):
+    """mmdc can't start its browser, so no diagram can be rendered."""
 
 
 def visible_lines(text: str) -> list[tuple[int, str]]:
@@ -44,15 +51,27 @@ def word_count(lines: list[tuple[int, str]]) -> int:
     return sum(len(WORD.findall(LINK_TARGET.sub("]", line))) for _, line in lines)
 
 
+def is_paragraph(line: str) -> bool:
+    """Report whether line is paragraph text, which a setext rule under it turns into a heading."""
+    stripped = line.strip()
+    return bool(stripped) and not (HEADING.match(line) or LIST_ITEM.match(stripped) or stripped.startswith(("|", ">", "<")))
+
+
 def section_problems(lines: list[tuple[int, str]]) -> list[str]:
     """Return a problem for each section with too many top-level list items or tables."""
     problems: list[str] = []
     sections: list[tuple[int, str, list[str]]] = [(1, "top", [])]
+    prev = ""
     for n, line in lines:
         if HEADING.match(line):
             sections.append((n, line.strip("# \t"), []))
+        elif SETEXT_RULE.match(line) and is_paragraph(prev) and sections[-1][2]:
+            # The line above is the heading text: move it out of the section before.
+            sections[-1][2].pop()
+            sections.append((n - 1, prev.strip(), []))
         else:
             sections[-1][2].append(line)
+        prev = line
     for n, name, body in sections:
         items = sum(1 for line in body if LIST_ITEM.match(line))
         tables = sum(1 for prev, line in zip(["", *body], body) if line.lstrip().startswith("|") and not prev.lstrip().startswith("|"))
@@ -64,38 +83,54 @@ def section_problems(lines: list[tuple[int, str]]) -> list[str]:
 
 
 def mermaid_blocks(text: str) -> list[tuple[int, str]]:
-    """Return (fence line number, source) for each ```mermaid block."""
+    """Return (fence line number, source) for each top-level ```mermaid block, not one nested in another code block."""
     blocks: list[tuple[int, str]] = []
-    fence, start = "", 0
+    fence, start, mermaid = "", 0, False
     body: list[str] = []
     for n, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
         if fence:
-            if line.strip().startswith(fence) and not line.strip().lstrip(fence[0]):
-                blocks.append((start, "\n".join(body)))
+            if stripped.startswith(fence) and not stripped.lstrip(fence[0]):
+                if mermaid:
+                    blocks.append((start, "\n".join(body)))
                 fence = ""
             else:
                 body.append(line)
-        elif m := MERMAID_FENCE.match(line):
-            fence, start, body = m.group(1), n, []
+        elif opener := FENCE.match(stripped):
+            fence, start, body = opener.group(1) or opener.group(2), n, []
+            mermaid = bool(MERMAID_INFO.match(stripped))
     return blocks
 
 
 def render_problems(text: str, mmdc: str) -> list[str]:
-    """Render each Mermaid block with mmdc and return a problem for each one that fails, with mmdc's first error line."""
+    """Render each Mermaid block with mmdc and return a problem for each one that fails, with mmdc's error line.
+
+    Raises RenderUnavailable when mmdc can't start its browser.
+    """
     problems: list[str] = []
     with tempfile.TemporaryDirectory() as tmp:
         src, out = Path(tmp, "d.mmd"), Path(tmp, "d.svg")
         for n, source in mermaid_blocks(text):
-            src.write_text(source)
-            run = subprocess.run([mmdc, "-q", "-i", str(src), "-o", str(out)], capture_output=True, text=True, check=False)
-            if run.returncode:
-                error = next((line.strip() for line in run.stderr.splitlines() if line.strip()), "unknown error")
-                problems.append(f"line {n}: the diagram doesn't render: {error}")
+            src.write_text(source, encoding="utf-8")
+            cmd = [mmdc, "-q", "-i", str(src), "-o", str(out)]
+            try:
+                run = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=RENDER_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                problems.append(f"line {n}: mmdc didn't finish in {RENDER_TIMEOUT}s.")
+                continue
+            if not run.returncode:
+                continue
+            lines = [line.strip() for line in run.stderr.splitlines() if line.strip()]
+            # Node may print a warning first, so prefer mmdc's own error line.
+            error = next((line for line in lines if line.startswith("Error")), lines[0] if lines else "unknown error")
+            if any(sign in run.stderr for sign in BROWSER_FAILED):
+                raise RenderUnavailable(error)
+            problems.append(f"line {n}: the diagram doesn't render: {error}")
     return problems
 
 
 def check(text: str, budget: int, mmdc: str | None) -> list[str]:
-    """Return every problem in one doc's text."""
+    """Return every problem in one doc's text. Raises RenderUnavailable when mmdc can't start its browser."""
     lines = visible_lines(text)
     problems: list[str] = []
     words = word_count(lines)
@@ -120,16 +155,26 @@ def main() -> int:
     status = 0
     for path in args.files:
         try:
-            text = path.read_text()
+            text = path.read_text(encoding="utf-8")
         except OSError as e:
             print(f"{path}: {e.strerror}", file=sys.stderr)
-            return 2
-        problems = check(text, args.budget, mmdc)
+            status = 2
+            continue
+        except UnicodeDecodeError:
+            print(f"{path}: not UTF-8", file=sys.stderr)
+            status = 2
+            continue
+        try:
+            problems = check(text, args.budget, mmdc)
+        except RenderUnavailable as e:
+            print(f"mmdc can't start its browser: diagrams not rendered. {e}", file=sys.stderr)
+            mmdc = None
+            problems = check(text, args.budget, mmdc)
         words = word_count(visible_lines(text))
         print(f"{path}: {words} words" + ("" if problems else ", ok"))
         for p in problems:
             print(f"  {p}")
-        status = status or int(bool(problems))
+        status = max(status, int(bool(problems)))
     return status
 
 
