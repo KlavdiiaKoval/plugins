@@ -10,7 +10,8 @@ Claude writes code fast, but it skips the boring parts. It mutes a lint error in
 | --- | --- |
 | A session starts | Claude gets a "write the test first" rule and the conventions skill for each language in the repo. |
 | Before an edit | Edits that mute a check are refused: a bare `//nolint`, `_ = err`, `@ts-ignore`, `# noqa` without a code. Skipping a test or changing lint config needs your OK, also when a shell command writes the config. |
-| Before a command | Refused: force pushes (use `--force-with-lease`), pushes to `main` or `master`, and commands that name a secrets file such as `.env` or `*.pem`. Scripts and recursive reads aren't inspected. |
+| Before a command | Refused: force pushes (use `--force-with-lease`) and pushes to `main` or `master`. |
+| Before a file read or search | Refused: Claude's Read and Grep tools on a secrets file such as `.env` or `*.pem`. Shell commands aren't checked for secrets files, so `cat .env` runs unless your permission rules deny it. |
 | After an edit | The file is formatted and linted: Go with golangci-lint, Python with ruff, and TypeScript with the repo's eslint in trusted repos. |
 | Claude finishes its answer | Each changed repo must build, pass lint and, in trusted repos, pass its tests. If not, Claude gets one more try to fix it. |
 | `git commit`, `gh pr create` | Commits use Conventional Commits, one logical change each. PR bodies open with a one-sentence bottom line, then `Why:`, `What changes:`, `Risk:` and `Tested:`. |
