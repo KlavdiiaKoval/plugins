@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """PreToolUse hook on Bash, Read and Grep: block force pushes, pushes to main, and reading secrets files.
 
-A force push with --force-with-lease is allowed. A command that names a secrets file is denied
-whatever the program, except a few that only look at the file (ls, test, stat...) or write it
-(the target of cp or `>`). A command that writes lint, type-check or gate config asks the user
-first. Set CLAUDE_GUARD_OFF=1, or guard_off in /config, to skip.
+A force push with --force-with-lease is allowed. Only Read and Grep are checked for secrets files,
+not shell commands. A command that writes lint, type-check or gate config asks the user first.
+Set CLAUDE_GUARD_OFF=1, or guard_off in /config, to skip.
 """
 
 from __future__ import annotations
@@ -23,14 +22,12 @@ import rejections
 from offswitch import is_off
 from ghpr import GIT_FLAGS_WITH_ARG
 from lint_config import is_config
-from shellparse import STDIN_OPS, Command, commands, loose_commands
+from shellparse import Command, commands, loose_commands
 
 MAIN = {"main", "master"}
 PUSH_VALUE_FLAGS = {"-o", "--push-option", "--repo", "--receive-pack", "--exec"}
-SAFE_PROGRAMS = {"ls", "test", "[", "[[", "touch", "stat", "echo", "printf"}
 COPY_PROGRAMS = {"cp", "mv", "ln", "install"}
 IN_PLACE = re.compile(r"^(-[a-zA-Z]*i|--in-place)")
-INTERPRETERS = re.compile(r"^(python[0-9.]*|node|nodejs|deno|bun|ruby|perl|php)$")
 SAFE_ENV = {
     ".env.example",
     ".env.sample",
@@ -55,8 +52,6 @@ NOT_KEY_FILES = ("keybinding", "keymap")
 # Names a glob such as `.e?v` or `id_*` is matched against, whether or not the file exists.
 SECRET_SAMPLES = (*SECRET_NAMES, "credentials", ".env", ".env.local", ".env.production", "anthropic_key.sh", "sa-key.json")
 GLOB_CHARS = set("*?[")
-FRAGMENT_SPLIT = re.compile(r"[=@:;,]")
-CODE_SPLIT = re.compile(r"[^\w.~/*?\[\]$-]+")
 MAX_GLOB_MATCHES = 2000
 FORCE = "Don't force push. Use --force-with-lease if you rebased your own branch, or push a new commit."
 TO_MAIN = "Don't push to main or master. Push a branch and open a draft PR."
@@ -96,41 +91,6 @@ def path_names_secret(path: str, cwd: str) -> bool:
     if GLOB_CHARS & set(path):
         return glob_names_secret(path, cwd)
     return is_secret(path)
-
-
-def word_names_secret(word: str, cwd: str) -> bool:
-    """Report whether a shell word names a secrets file, also inside `@path`, `if=path` or `REV:path`.
-
-    A word with a blank in it is text, such as a commit message, not a path.
-    """
-    if not word or any(ch.isspace() for ch in word):
-        return False
-    return any(path_names_secret(part, cwd) for part in {word, *FRAGMENT_SPLIT.split(word)} if part)
-
-
-def code_names_secret(code: str, cwd: str) -> bool:
-    """Report whether inline interpreter code, such as `python3 -c "open('.env')"`, names a secrets file."""
-    return any(path_names_secret(part, cwd) for part in CODE_SPLIT.split(code) if part)
-
-
-def reads_secret(cmd: Command) -> bool:
-    """Report whether a command could read a secrets file: it names one, whatever the program.
-
-    Safe programs (ls, test, touch, echo...) and the destination of cp or mv are allowed, and so
-    is writing a secrets file through `>`. Code an interpreter reads from a heredoc is checked too.
-    """
-    if any("<" in op and op not in STDIN_OPS and word_names_secret(target, cmd.cwd) for op, target in cmd.redirects):
-        return True
-    if not cmd.words:
-        return False
-    prog = os.path.basename(cmd.words[0])
-    if prog in SAFE_PROGRAMS:
-        return False
-    words = cmd.words[:-1] if prog in COPY_PROGRAMS else cmd.words
-    if any(word_names_secret(w, cmd.cwd) for w in words if not (prog in COPY_PROGRAMS and w.startswith("-"))):
-        return True
-    stdin = [target for op, target in cmd.redirects if op in STDIN_OPS]
-    return bool(INTERPRETERS.match(prog)) and any(code_names_secret(w, cmd.cwd) for w in [*cmd.words[1:], *stdin])
 
 
 def grep_names_secret(tool_input: dict, cwd: str) -> bool:
@@ -250,8 +210,6 @@ def check_command(command: str, cwd: str) -> tuple[str, str, str] | None:
     for cmd in parts:
         if cmd.words and os.path.basename(cmd.words[0]) == "git" and (found := check_git(cmd.words, cmd.cwd)):
             return ("deny", *found)
-        if reads_secret(cmd):
-            return ("deny", "read-secret", SECRET)
         if ask is None and writes_config(cmd):
             ask = ("ask", "lint-config", CONFIG)
     return ask
